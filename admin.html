@@ -87,6 +87,10 @@ nav{position:fixed;left:0;right:0;bottom:0;background:rgba(15,15,18,.92);backdro
   <section class="pane on" id="pane-orders">
     <div class="card hero"><span id="rev-label">Заработано за месяц</span><b id="rev">0 ₽</b></div>
     <div class="tiles" id="tiles"></div>
+    <div class="card"><h3>Топ приложений</h3>
+      <div class="chips" id="top-chips"><button class="chip on" data-tp="all">Всё время</button><button class="chip" data-tp="month">Месяц</button></div>
+      <div id="top"><div class="sub">Загрузка…</div></div>
+    </div>
     <div class="meta"><span id="since"></span><button class="link" id="reset">Сбросить статистику</button></div>
     <div class="chips" id="chips">
       <button class="chip on" data-f="all">Все</button><button class="chip" data-f="pending">Ожидают</button><button class="chip" data-f="approved">Подтверждены</button>
@@ -119,7 +123,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 const money = n => Number(n || 0).toLocaleString('ru-RU') + ' ₽';
 const msk = (iso, o) => new Intl.DateTimeFormat('ru-RU', Object.assign({timeZone:'Europe/Moscow'}, o)).format(new Date(iso));
 const TITLES = {settings:'Настройки', promos:'Промокоды', orders:'Заказы'};
-let S = {settings:{}, promos:[], orders:[], stats:{}}, openPromo = null, flt = 'all', tt;
+let S = {settings:{}, promos:[], orders:[], stats:{}}, openPromo = null, flt = 'all', tt, topPeriod = 'all';
 
 function toast(m, bad) {
   const t = $('toast'); t.textContent = m; t.className = 'on' + (bad ? ' err' : '');
@@ -138,6 +142,7 @@ function ask(m, yes) { if (tg && tg.showConfirm) tg.showConfirm(m, v => v && yes
 async function load(parts) {
   S = await api('get_all');
   (parts || ['settings','promos','orders']).forEach(p => ({settings:renderSettings, promos:renderPromos, orders:renderOrders}[p])());
+  if (!parts || parts.includes('orders')) loadTop();
 }
 
 function dirty() {
@@ -156,6 +161,14 @@ function remaining(exp) {
   if (m < 60) return m + ' мин.';
   const h = Math.floor(m / 60);
   return h < 48 ? h + ' ч.' : Math.floor(h / 24) + ' дн.';
+}
+async function loadTop() {
+  try {
+    const j = await api('top_apps', {period: topPeriod});
+    $('top').innerHTML = j.top.length
+      ? j.top.map((a, i) => `<div class="ih" style="padding:6px 0"><span>${i + 1}. ${esc(a.name)}</span><span class="pill br">${a.count}</span></div>`).join('')
+      : '<div class="sub">Пока нет подтверждённых заказов</div>';
+  } catch (e) { $('top').innerHTML = '<div class="sub">' + esc(e.message) + '</div>'; }
 }
 function renderPromos() {
   if (!S.promos.length) { $('promos').innerHTML = '<div class="empty">Действующих промокодов нет</div>'; return; }
@@ -206,7 +219,8 @@ function sheet(on) { $('sheet').classList.toggle('on', on); }
 document.addEventListener('click', e => {
   const t = e.target.closest('button,[data-pv]'); if (!t) return;
   if (t.dataset.tab) setTab(t.dataset.tab);
-  else if (t.dataset.f) { flt = t.dataset.f; document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === t)); renderOrders(); }
+  else if (t.dataset.tp) { topPeriod = t.dataset.tp; document.querySelectorAll('[data-tp]').forEach(c => c.classList.toggle('on', c === t)); loadTop(); }
+  else if (t.dataset.f) { flt = t.dataset.f; document.querySelectorAll('#chips .chip').forEach(c => c.classList.toggle('on', c === t)); renderOrders(); }
   else if (t.id === 'refresh') run(() => load(), 'Обновлено');
   else if (t.id === 'save-settings') run(async () => { await api('save_settings', {price:$('f-price').value, payment_details:$('f-pay').value}); await load(['settings']); }, 'Сохранено');
   else if (t.id === 'save-banner') run(async () => { await api('set_banner', {text:$('f-banner').value}); await load(['settings']); }, 'Баннер обновлён');
