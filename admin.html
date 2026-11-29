@@ -107,10 +107,24 @@ nav{position:fixed;left:0;right:0;bottom:0;background:rgba(15,15,18,.92);backdro
 
 <div class="sheet-bg" id="sheet"><div class="sheet">
   <h3>Новый промокод</h3>
-  <div class="field"><label for="n-code">Название</label><input id="n-code" placeholder="START20" autocapitalize="characters" maxlength="24"></div>
-  <div class="field"><label for="n-pct">Скидка, %</label><input id="n-pct" type="number" inputmode="numeric" placeholder="15"></div>
-  <div class="field"><label for="n-hrs">Срок действия, часов. 0 — бессрочно</label><input id="n-hrs" type="number" inputmode="decimal" placeholder="24"></div>
-  <div class="row"><button class="btn sec" id="close-new">Отмена</button><button class="btn" id="create-promo">Создать</button></div>
+  <div id="n-form">
+    <div class="chips" id="n-type"><button class="chip on" data-nt="percent">В процентах</button><button class="chip" data-nt="amount">В рублях</button></div>
+    <div id="n-pct-box">
+      <div class="field"><label for="n-code">Название</label><input id="n-code" placeholder="START20" autocapitalize="characters" maxlength="24"></div>
+      <div class="field"><label for="n-pct">Скидка, %</label><input id="n-pct" type="number" inputmode="numeric" placeholder="15"></div>
+      <div class="field"><label for="n-hrs">Срок действия, часов. 0 — бессрочно</label><input id="n-hrs" type="number" inputmode="decimal" placeholder="24"></div>
+    </div>
+    <div id="n-amt-box" hidden>
+      <div class="field"><label for="n-amt">Сумма скидки, ₽</label><input id="n-amt" type="number" inputmode="numeric" placeholder="300"></div>
+      <div class="sub" style="margin-top:8px">Код сгенерируется автоматически (10 символов). Действует один раз и удаляется после подтверждения оплаты.</div>
+    </div>
+    <div class="row"><button class="btn sec" id="close-new">Отмена</button><button class="btn" id="create-promo">Создать</button></div>
+  </div>
+  <div id="n-result" hidden>
+    <div class="sub">Промокод создан. Скопируйте и отправьте клиенту:</div>
+    <div class="card hero" style="margin:10px 0"><b id="n-code-out" style="font-size:26px;letter-spacing:1px;user-select:all"></b></div>
+    <div class="row"><button class="btn sec" id="copy-code">Скопировать</button><button class="btn" id="done-new">Готово</button></div>
+  </div>
 </div></div>
 <div id="toast"></div>
 
@@ -123,7 +137,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 const money = n => Number(n || 0).toLocaleString('ru-RU') + ' ₽';
 const msk = (iso, o) => new Intl.DateTimeFormat('ru-RU', Object.assign({timeZone:'Europe/Moscow'}, o)).format(new Date(iso));
 const TITLES = {settings:'Настройки', promos:'Промокоды', orders:'Заказы'};
-let S = {settings:{}, promos:[], orders:[], stats:{}}, openPromo = null, flt = 'all', tt, topPeriod = 'all';
+let S = {settings:{}, promos:[], orders:[], stats:{}}, openPromo = null, flt = 'all', tt, topPeriod = 'all', newType = 'percent';
 
 function toast(m, bad) {
   const t = $('toast'); t.textContent = m; t.className = 'on' + (bad ? ' err' : '');
@@ -175,9 +189,11 @@ function renderPromos() {
   $('promos').innerHTML = S.promos.map(p => {
     const open = openPromo === p.id;
     return `<div class="item"><div class="tap" data-pv="${esc(p.id)}">
-      <div class="ih"><b>${esc(p.code)}</b><span class="pill br">−${p.discount_percent}%</span></div>
-      <div class="sub">Активаций: ${Number(p.activations_count || 0)} · осталось: ${remaining(p.expires_at)}</div></div>
-      ${open ? `<div class="field" style="margin-top:14px"><label>Скидка, %</label><input id="e-pct" type="number" inputmode="numeric" value="${p.discount_percent}"></div>
+      <div class="ih"><b>${esc(p.code)}</b><span class="pill br">${p.discount_type === 'amount' ? '−' + p.discount_amount + ' ₽' : '−' + p.discount_percent + '%'}</span></div>
+      <div class="sub">${p.discount_type === 'amount' ? 'Одноразовый · удалится после подтверждения оплаты' : 'Активаций: ' + Number(p.activations_count || 0) + ' · осталось: ' + remaining(p.expires_at)}</div></div>
+      ${open && p.discount_type === 'amount' ? `<div class="field" style="margin-top:14px"><label>Сумма скидки, ₽</label><input id="e-amt" type="number" inputmode="numeric" value="${p.discount_amount}"></div>
+      <div class="row"><button class="btn bad sm" data-pd="${esc(p.id)}">Удалить</button><button class="btn sm" data-ps="${esc(p.id)}">Сохранить</button></div>`
+      : open ? `<div class="field" style="margin-top:14px"><label>Скидка, %</label><input id="e-pct" type="number" inputmode="numeric" value="${p.discount_percent}"></div>
       <div class="field"><label>Новый срок, часов от сейчас. 0 — бессрочно, пусто — не менять</label><input id="e-hrs" type="number" inputmode="decimal"></div>
       <div class="row"><button class="btn bad sm" data-pd="${esc(p.id)}">Удалить</button><button class="btn sm" data-ps="${esc(p.id)}">Сохранить</button></div>` : ''}
     </div>`;
@@ -212,7 +228,17 @@ function setTab(t) {
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + t));
   $('title').textContent = TITLES[t]; window.scrollTo(0, 0);
 }
-function sheet(on) { $('sheet').classList.toggle('on', on); }
+function sheet(on) { if (on) setNewType('percent', true); $('sheet').classList.toggle('on', on); }
+function setNewType(t, reset) {
+  newType = t;
+  if (reset) { $('n-form').hidden = false; $('n-result').hidden = true; }
+  document.querySelectorAll('[data-nt]').forEach(c => c.classList.toggle('on', c.dataset.nt === t));
+  $('n-pct-box').hidden = t !== 'percent'; $('n-amt-box').hidden = t !== 'amount';
+}
+function copyText(txt) {
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(txt);
+  const a = document.createElement('textarea'); a.value = txt; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); return Promise.resolve();
+}
 
 ['f-price','f-pay','f-banner'].forEach(i => $(i).addEventListener('input', dirty));
 
@@ -227,12 +253,21 @@ document.addEventListener('click', e => {
   else if (t.id === 'clear-banner') run(async () => { await api('set_banner', {text:''}); await load(['settings']); }, 'Баннер убран');
   else if (t.id === 'open-new') sheet(true);
   else if (t.id === 'close-new') sheet(false);
+  else if (t.dataset.nt) setNewType(t.dataset.nt);
   else if (t.id === 'create-promo') run(async () => {
-    await api('promo_create', {code:$('n-code').value, pct:$('n-pct').value, hours:$('n-hrs').value || 0});
-    ['n-code','n-pct','n-hrs'].forEach(i => $(i).value = ''); sheet(false); await load(['promos']);
+    if (newType === 'amount') {
+      const j = await api('promo_create', {type:'amount', amount:$('n-amt').value});
+      $('n-amt').value = ''; $('n-code-out').textContent = j.code;
+      $('n-form').hidden = true; $('n-result').hidden = false; await load(['promos']);
+    } else {
+      await api('promo_create', {code:$('n-code').value, pct:$('n-pct').value, hours:$('n-hrs').value || 0});
+      ['n-code','n-pct','n-hrs'].forEach(i => $(i).value = ''); sheet(false); await load(['promos']);
+    }
   }, 'Промокод создан');
+  else if (t.id === 'copy-code') copyText($('n-code-out').textContent).then(() => toast('Скопировано'));
+  else if (t.id === 'done-new') sheet(false);
   else if (t.dataset.pv) { openPromo = openPromo === t.dataset.pv ? null : t.dataset.pv; renderPromos(); }
-  else if (t.dataset.ps) run(async () => { await api('promo_update', {id:t.dataset.ps, pct:$('e-pct').value, hours:$('e-hrs').value}); openPromo = null; await load(['promos']); }, 'Сохранено');
+  else if (t.dataset.ps) run(async () => { await api('promo_update', {id:t.dataset.ps, pct:($('e-pct') || {}).value, hours:($('e-hrs') || {}).value, amount:($('e-amt') || {}).value}); openPromo = null; await load(['promos']); }, 'Сохранено');
   else if (t.dataset.pd) ask('Удалить промокод?', () => run(async () => { await api('promo_delete', {id:t.dataset.pd}); openPromo = null; await load(['promos']); }, 'Промокод удалён'));
   else if (t.id === 'reset') ask('Сбросить статистику? Счётчики и заработок обнулятся. Заказы в списке останутся.', () => run(async () => { await api('reset_stats'); await load(['orders']); }, 'Статистика сброшена'));
   else if (t.dataset.od) {

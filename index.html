@@ -1947,7 +1947,7 @@
 
     // СОСТОЯНИЕ КОРЗИНЫ, ПРОМОКОДА И ЗАКАЗА
     let cart = [];
-    let appliedPromo = null; // { code: 'START20', percent: 20 }
+    let appliedPromo = null; // { code, type: 'percent'|'amount', percent, amount }
     let currentOrderNumber = 1;
     let activeOrderId = null;
     let isOrderSubmitted = false;
@@ -2001,7 +2001,11 @@
 
         let finalTotal = subtotalAfterBundle;
         let promoDiscount = 0;
-        if (appliedPromo && appliedPromo.percent > 0) {
+        if (appliedPromo && appliedPromo.type === 'amount' && appliedPromo.amount > 0) {
+            // Скидка в рублях: итог не может быть меньше 1 ₽
+            promoDiscount = Math.min(appliedPromo.amount, Math.max(0, subtotalAfterBundle - 1));
+            finalTotal = subtotalAfterBundle - promoDiscount;
+        } else if (appliedPromo && appliedPromo.percent > 0) {
             promoDiscount = Math.round(subtotalAfterBundle * (appliedPromo.percent / 100));
             finalTotal = Math.max(1, subtotalAfterBundle - promoDiscount);
         }
@@ -2060,7 +2064,7 @@
 
         try {
             const res = await fetch(
-                `${SUPABASE_URL}/rest/v1/promo_codes?code=eq.${encodeURIComponent(rawCode)}&select=code,discount_percent,expires_at`,
+                `${SUPABASE_URL}/rest/v1/promo_codes?code=eq.${encodeURIComponent(rawCode)}&select=code,discount_percent,discount_type,discount_amount,expires_at`,
                 { headers: { 'apikey': SUPABASE_KEY } }
             );
 
@@ -2082,7 +2086,9 @@
 
             appliedPromo = {
                 code: promo.code,
-                percent: promo.discount_percent
+                type: promo.discount_type === 'amount' ? 'amount' : 'percent',
+                percent: promo.discount_percent || 0,
+                amount: promo.discount_amount || 0
             };
 
             input.value = promo.code;
@@ -2091,7 +2097,7 @@
             btn.textContent = 'Убрать';
 
             statusEl.className = 'promo-code-status success';
-            statusEl.textContent = `✓ Промокод ${promo.code} применён (−${promo.discount_percent}%)`;
+            statusEl.textContent = `✓ Промокод ${promo.code} применён (${appliedPromo.type === 'amount' ? '−' + appliedPromo.amount + ' ₽' : '−' + appliedPromo.percent + '%'})`;
 
             renderCheckoutItems();
         } catch (err) {
@@ -2579,7 +2585,7 @@
                     body: JSON.stringify({
                         items: itemsPayload,
                         amount: amountStr,
-                        promo_code: appliedPromo ? `${appliedPromo.code} (-${appliedPromo.percent}%)` : null,
+                        promo_code: appliedPromo ? `${appliedPromo.code} (${appliedPromo.type === 'amount' ? '-' + appliedPromo.amount + ' ₽' : '-' + appliedPromo.percent + '%'})` : null,
                         status: 'pending'
                     })
                 });
@@ -2604,7 +2610,7 @@
                     body: JSON.stringify({
                         items: itemsPayload,
                         amount: amountStr,
-                        promo_code: appliedPromo ? `${appliedPromo.code} (-${appliedPromo.percent}%)` : null,
+                        promo_code: appliedPromo ? `${appliedPromo.code} (${appliedPromo.type === 'amount' ? '-' + appliedPromo.amount + ' ₽' : '-' + appliedPromo.percent + '%'})` : null,
                         status: 'pending'
                     })
                 });
