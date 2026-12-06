@@ -1698,7 +1698,7 @@
 
         <!-- ЭТАП 3: ОПЛАТА ПОДТВЕРЖДЕНА — КНОПКИ УСТАНОВКИ -->
         <div id="checkoutStepApproved" style="display: none;">
-            <div style="font-size: 13px; color: #4cd964; font-weight: 600; margin-bottom: 6px;">
+            <div id="approvedHeadline" style="font-size: 13px; color: #4cd964; font-weight: 600; margin-bottom: 6px;">
                 ✅ Оплата подтверждена! Нажмите «Установить» напротив каждого приложения в Safari:
             </div>
             <div id="installReadyList" class="install-ready-list"></div>
@@ -1947,7 +1947,7 @@
 
     // СОСТОЯНИЕ КОРЗИНЫ, ПРОМОКОДА И ЗАКАЗА
     let cart = [];
-    let appliedPromo = null; // { code, type: 'percent'|'amount', percent, amount }
+    let appliedPromo = null; // { code, type: 'percent'|'amount'|'free', percent, amount }
     let currentOrderNumber = 1;
     let activeOrderId = null;
     let isOrderSubmitted = false;
@@ -1975,7 +1975,7 @@
 
     function calculateTotal() {
         if (cart.length <= 0) {
-            return { total: 0, discount: 0, promoDiscount: 0, singleCount: 0, packageCount: 0 };
+            return { total: 0, discount: 0, promoDiscount: 0, singleCount: 0, packageCount: 0, freeCovered: false };
         }
 
         const singleItems = cart.filter(item => item.type !== 'package');
@@ -2005,17 +2005,22 @@
             // Скидка в рублях: итог не может быть меньше 1 ₽
             promoDiscount = Math.min(appliedPromo.amount, Math.max(0, subtotalAfterBundle - 1));
             finalTotal = subtotalAfterBundle - promoDiscount;
-        } else if (appliedPromo && appliedPromo.percent > 0) {
+        } else if (appliedPromo && appliedPromo.type !== 'free' && appliedPromo.percent > 0) {
             promoDiscount = Math.round(subtotalAfterBundle * (appliedPromo.percent / 100));
             finalTotal = Math.max(1, subtotalAfterBundle - promoDiscount);
         }
+
+        // Бесплатный промокод: заказ покрыт, если его сумма не больше номинала (без номинала — без ограничения)
+        const freeCovered = !!(appliedPromo && appliedPromo.type === 'free' &&
+            (!appliedPromo.amount || finalTotal <= appliedPromo.amount));
 
         return {
             total: finalTotal,
             discount: Math.max(0, rawTotal - finalTotal),
             promoDiscount,
             singleCount,
-            packageCount: packageItems.length
+            packageCount: packageItems.length,
+            freeCovered
         };
     }
 
@@ -2084,9 +2089,19 @@
                 return;
             }
 
+            if (promo.discount_type === 'free') {
+                const limit = Number(promo.discount_amount || 0);
+                const orderTotal = calculateTotal().total;
+                if (limit > 0 && orderTotal > limit) {
+                    statusEl.className = 'promo-code-status error';
+                    statusEl.textContent = `Промокод покрывает заказ до ${limit} ₽, а сейчас в заказе ${orderTotal} ₽. Уберите лишнее из корзины`;
+                    return;
+                }
+            }
+
             appliedPromo = {
                 code: promo.code,
-                type: promo.discount_type === 'amount' ? 'amount' : 'percent',
+                type: promo.discount_type === 'free' ? 'free' : (promo.discount_type === 'amount' ? 'amount' : 'percent'),
                 percent: promo.discount_percent || 0,
                 amount: promo.discount_amount || 0
             };
@@ -2097,7 +2112,9 @@
             btn.textContent = 'Убрать';
 
             statusEl.className = 'promo-code-status success';
-            statusEl.textContent = `✓ Промокод ${promo.code} применён (${appliedPromo.type === 'amount' ? '−' + appliedPromo.amount + ' ₽' : '−' + appliedPromo.percent + '%'})`;
+            statusEl.textContent = appliedPromo.type === 'free'
+                ? `✓ Промокод ${promo.code} применён — заказ будет выдан бесплатно`
+                : `✓ Промокод ${promo.code} применён (${appliedPromo.type === 'amount' ? '−' + appliedPromo.amount + ' ₽' : '−' + appliedPromo.percent + '%'})`;
 
             renderCheckoutItems();
         } catch (err) {
@@ -2550,17 +2567,93 @@
             listEl.appendChild(row);
         });
 
-        const { total, discount } = calculateTotal();
+        const { total, discount, freeCovered } = calculateTotal();
         const formattedNum = formatOrderNum(currentOrderNumber);
         document.getElementById('orderNumberDisplay').textContent = `#${formattedNum}`;
         document.getElementById('paymentDetailsText').textContent = currentPaymentDetails;
-        document.getElementById('checkoutTotalAmount').innerHTML = discount > 0
+        document.getElementById('checkoutTotalAmount').innerHTML = freeCovered
+            ? `0 ₽ <span style="font-size:12px; color:#4cd964;">(бесплатно по промокоду)</span>`
+            : discount > 0
             ? `${total} ₽ <span style="font-size:12px; color:#4cd964;">(скидка ${discount} ₽)</span>`
             : `${total} ₽`;
+        updatePayButtonLabel();
+    }
+
+    function updatePayButtonLabel() {
+        const btn = document.getElementById('confirmPaidBtn');
+        if (btn) btn.textContent = calculateTotal().freeCovered ? 'Получить бесплатно' : 'Я оплатил';
+    }
+
+    // Бесплатный промокод: заказ выдаётся сразу, без проверки платежа администратором
+    async function submitFreeOrder() {
+        const btn = document.getElementById('confirmPaidBtn');
+        btn.disabled = true;
+        btn.textContent = 'Активация промокода...';
+
+        const { total } = calculateTotal(); // полная цена заказа — по ней сервер сверяет номинал
+        const itemsPayload = expandCartToOrderItems();
+        const code = appliedPromo.code;
+        const authHeaders = {
+            'Content-Type': 'application/json',
+            'apikey': SUPABASE_KEY,
+            'Authorization': `Bearer ${SUPABASE_KEY}`,
+            'Prefer': 'return=representation'
+        };
+        const orderBody = JSON.stringify({ items: itemsPayload, amount: `${total} ₽`, promo_code: code, status: 'draft' });
+
+        try {
+            let saved = false;
+            if (activeOrderId) {
+                const r = await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${activeOrderId}`, { method: 'PATCH', headers: authHeaders, body: orderBody });
+                if (r.ok) {
+                    const rows = await r.json();
+                    if (Array.isArray(rows) && rows.length > 0) {
+                        saved = true;
+                        currentOrderNumber = rows[0].order_number || currentOrderNumber;
+                    }
+                }
+            }
+            if (!saved) {
+                const r = await fetch(`${SUPABASE_URL}/rest/v1/orders`, { method: 'POST', headers: authHeaders, body: orderBody });
+                if (!r.ok) throw new Error('Не удалось создать заказ');
+                const rows = await r.json();
+                if (!rows || !rows[0]) throw new Error('База не вернула заказ');
+                activeOrderId = rows[0].id;
+                currentOrderNumber = rows[0].order_number;
+            }
+
+            const res = await fetch(BOT_FUNCTION_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` },
+                body: JSON.stringify({ action: 'redeem_free_promo', order_id: activeOrderId, code })
+            });
+            const j = await res.json().catch(() => ({ ok: false, error: 'Нет ответа от сервера' }));
+
+            if (!j.ok) {
+                // Код не сработал (уже использован, не хватает суммы и т.п.) — сбрасываем его, можно оплатить обычным способом
+                resetAppliedPromo();
+                renderCheckoutItems();
+                const statusEl = document.getElementById('promoCodeStatus');
+                statusEl.className = 'promo-code-status error';
+                statusEl.textContent = '❌ ' + (j.error || 'Не удалось применить промокод');
+                return;
+            }
+
+            isOrderSubmitted = true;
+            saveOrderSession(activeOrderId, currentOrderNumber, itemsPayload, 'approved');
+            showApprovedInstallScreen(itemsPayload, currentOrderNumber, true);
+        } catch (err) {
+            console.error(err);
+            alert('Не удалось активировать промокод. Проверьте интернет и попробуйте ещё раз.');
+        } finally {
+            btn.disabled = false;
+            updatePayButtonLabel();
+        }
     }
 
     async function submitOrderPaid() {
         if (cart.length === 0) return;
+        if (calculateTotal().freeCovered) return submitFreeOrder();
 
         const btn = document.getElementById('confirmPaidBtn');
         btn.disabled = true;
@@ -2654,7 +2747,7 @@
             alert('Не удалось отправить заявку. Проверьте интернет и попробуйте ещё раз.');
         } finally {
             btn.disabled = false;
-            btn.textContent = 'Я оплатил';
+            updatePayButtonLabel();
         }
     }
 
@@ -2699,7 +2792,7 @@
 
         statusPollTimer = setInterval(async () => {
             try {
-                const res = await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${orderId}&select=status,order_number,items`, {
+                const res = await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${orderId}&select=status,order_number,items,is_free`, {
                     headers: { 'apikey': SUPABASE_KEY }
                 });
                 if (!res.ok) return;
@@ -2715,7 +2808,7 @@
                     clearInterval(statusPollTimer);
                     statusPollTimer = null;
                     saveOrderSession(orderId, resolvedNum, resolvedItems, 'approved');
-                    showApprovedInstallScreen(resolvedItems, resolvedNum);
+                    showApprovedInstallScreen(resolvedItems, resolvedNum, !!row.is_free);
                 } else if (row.status === 'rejected') {
                     clearInterval(statusPollTimer);
                     statusPollTimer = null;
@@ -2731,7 +2824,7 @@
         }, 3000);
     }
 
-    function showApprovedInstallScreen(orderedItems, orderNum = currentOrderNumber) {
+    function showApprovedInstallScreen(orderedItems, orderNum = currentOrderNumber, isFree = false) {
         const listEl = document.getElementById('installReadyList');
         listEl.innerHTML = '';
         const formattedNum = formatOrderNum(orderNum);
@@ -2740,7 +2833,13 @@
 
         // Предзаполненный текст для перехода в Telegram @hlevniy
         const appNamesList = orderedItems.map(item => item.name).join(', ');
-        const tgMessage = `Здравствуйте! Оплатил заказ #${formattedNum} (${appNamesList}), приложения установил, нужны данные для активации.`;
+        const tgMessage = isFree
+            ? `Здравствуйте! Получил заказ #${formattedNum} (${appNamesList}) по промокоду, приложения установил, нужны данные для активации.`
+            : `Здравствуйте! Оплатил заказ #${formattedNum} (${appNamesList}), приложения установил, нужны данные для активации.`;
+        const headlineEl = document.getElementById('approvedHeadline');
+        if (headlineEl) headlineEl.textContent = isFree
+            ? '🎁 Заказ выдан бесплатно! Нажмите «Установить» напротив каждого приложения в Safari:'
+            : '✅ Оплата подтверждена! Нажмите «Установить» напротив каждого приложения в Safari:';
         const supportLink = document.getElementById('supportActivationLink');
         if (supportLink) {
             supportLink.href = `https://t.me/hlevniy?text=${encodeURIComponent(tgMessage)}`;
@@ -2788,7 +2887,7 @@
                 return;
             }
 
-            const res = await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${saved.orderId}&select=status,order_number,items`, {
+            const res = await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${saved.orderId}&select=status,order_number,items,is_free`, {
                 headers: { 'apikey': SUPABASE_KEY }
             });
             if (!res.ok) return;
@@ -2816,7 +2915,7 @@
             } else if (row.status === 'approved') {
                 currentOrderNumber = orderNum;
                 saveOrderSession(saved.orderId, orderNum, items, 'approved');
-                showApprovedInstallScreen(items, orderNum);
+                showApprovedInstallScreen(items, orderNum, !!row.is_free);
                 checkoutModal.classList.add('active');
             } else {
                 clearOrderSession();
