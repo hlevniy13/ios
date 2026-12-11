@@ -1815,6 +1815,7 @@
     const BOT_FUNCTION_URL = `${SUPABASE_URL}/functions/v1/tg-bot`;
 
     let unitPriceNumber = 250;
+    let hiddenAppIds = new Set(); // товары, скрытые через админку
     let currentPaymentDetails = 'СБП +7 (978) 292-57-32';
 
     function formatOrderNum(num) {
@@ -1823,7 +1824,7 @@
 
     async function loadSiteSettings() {
         try {
-            const res = await fetch(`${SUPABASE_URL}/rest/v1/site_settings?id=eq.1&select=price,promo_banner,payment_details`, {
+            const res = await fetch(`${SUPABASE_URL}/rest/v1/site_settings?id=eq.1&select=price,promo_banner,payment_details,hidden_apps`, {
                 headers: { 'apikey': SUPABASE_KEY }
             });
             if (res.ok) {
@@ -1854,12 +1855,32 @@
                         homeBanner.style.display = 'none';
                         catalogBanner.style.display = 'none';
                     }
+                    applyHiddenApps(Array.isArray(settings.hidden_apps) ? settings.hidden_apps : []);
                     updateCartUI();
                 }
             }
         } catch (err) {
             console.error('Ошибка загрузки настроек:', err);
         }
+    }
+
+    // Применяем список скрытых товаров: убираем их из корзины и перерисовываем каталог, если список изменился
+    function applyHiddenApps(ids) {
+        const next = new Set(ids.map(String));
+        const changed = next.size !== hiddenAppIds.size || [...next].some(id => !hiddenAppIds.has(id));
+        hiddenAppIds = next;
+        if (!changed) return;
+
+        // В корзине не должно остаться скрытых приложений и пакетов, в которых они есть
+        cart = cart.filter(entry => entry.type === 'package'
+            ? !isPackageHidden(entry)
+            : !hiddenAppIds.has(entry.id));
+
+        renderApps(searchInput.value);
+    }
+
+    function isPackageHidden(pkg) {
+        return Array.isArray(pkg.appIds) && pkg.appIds.some(id => hiddenAppIds.has(id));
     }
 
     loadSiteSettings();
@@ -2394,9 +2415,11 @@
         if (activeCategory === 'packages') {
             appColumnsGrid.style.display = 'none';
 
+            // Пакет, в котором есть скрытое приложение, тоже не показываем
+            const availablePackages = packages.filter(pkg => !isPackageHidden(pkg));
             const filteredPackages = !query
-                ? packages
-                : packages.filter(pkg => {
+                ? availablePackages
+                : availablePackages.filter(pkg => {
                     const namesMatch = pkg.appIds.some(id => getAppById(id).name.toLowerCase().includes(query));
                     return pkg.name.toLowerCase().includes(query) || namesMatch;
                 });
@@ -2416,9 +2439,10 @@
 
         packagesListEl.style.display = 'none';
 
+        const visibleApps = apps.filter(app => !hiddenAppIds.has(app.id));
         const byCategory = activeCategory === 'all'
-            ? apps
-            : apps.filter(app => app.category === activeCategory);
+            ? visibleApps
+            : visibleApps.filter(app => app.category === activeCategory);
 
         const filtered = !query
             ? byCategory

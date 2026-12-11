@@ -63,6 +63,13 @@ nav{position:fixed;left:0;right:0;bottom:0;background:rgba(15,15,18,.92);backdro
 .sheet-bg.on{display:block}
 .sheet{position:absolute;left:0;right:0;bottom:0;max-width:520px;margin:0 auto;background:var(--card);border-radius:20px 20px 0 0;padding:18px 14px calc(18px + env(safe-area-inset-bottom));max-height:92vh;overflow-y:auto}
 .sheet h3{font-size:18px;margin-bottom:14px}
+.sw{flex:none;width:51px;height:31px;border:0;border-radius:16px;background:var(--card2);position:relative;transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.sw.on{background:var(--ok)}.sw.on::after{transform:translateX(20px)}
+.pic{width:40px;height:40px;border-radius:10px;background:var(--card2);flex:none;object-fit:cover}
+.tr.off .nm,.tr.off .pic{opacity:.45}
+.tr.off .nm small{color:var(--bad);opacity:1}
+.search{margin-bottom:12px}
 #toast{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top));transform:translate(-50%,-80px);background:#2b2b31;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;transition:transform .25s;z-index:20;max-width:90%;text-align:center}
 #toast.on{transform:translate(-50%,0)}#toast.err{background:#7a1f2b}
 </style>
@@ -98,6 +105,16 @@ nav{position:fixed;left:0;right:0;bottom:0;background:rgba(15,15,18,.92);backdro
     <div id="orders"></div>
   </section>
 
+  <section class="pane" id="pane-products">
+    <div class="search"><input id="p-search" type="search" placeholder="Поиск приложения…" autocomplete="off"></div>
+    <div class="chips" id="p-chips">
+      <button class="chip on" data-pc="all">Все</button><button class="chip" data-pc="hidden">Скрытые</button><button class="chip" data-pc="banking">Банкинг</button><button class="chip" data-pc="social">Соц.сети</button><button class="chip" data-pc="media">Музыка и видео</button><button class="chip" data-pc="other">Другое</button>
+    </div>
+    <div class="meta"><span id="p-meta"></span><button class="link" id="p-showall" hidden>Показать все</button></div>
+    <div class="card" id="p-list" style="padding:4px 14px"></div>
+    <div class="sub" style="margin:0 2px">Выключенный товар пропадает из каталога на сайте, а пакеты, в которых он есть, тоже скрываются. Уже оформленные заказы не затрагиваются.</div>
+  </section>
+
   <section class="pane" id="pane-top">
     <div class="chips" id="top-chips"><button class="chip on" data-tp="all">Всё время</button><button class="chip" data-tp="month">Месяц</button></div>
     <div class="card"><h3 id="top-title">Топ приложений за всё время</h3>
@@ -111,6 +128,7 @@ nav{position:fixed;left:0;right:0;bottom:0;background:rgba(15,15,18,.92);backdro
   <button class="nb" data-tab="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Настройки</button>
   <button class="nb" data-tab="promos"><svg viewBox="0 0 24 24"><path d="M3 4h8l9 9-7 7-9-9z"/><circle cx="7.5" cy="8.5" r="1.2"/></svg>Промокоды</button>
   <button class="nb on" data-tab="orders"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Заказы<span class="badge" id="badge" hidden></span></button>
+  <button class="nb" data-tab="products"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>Товары</button>
   <button class="nb" data-tab="top"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Топ ipa</button>
 </nav>
 
@@ -149,8 +167,56 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const money = n => Number(n || 0).toLocaleString('ru-RU') + ' ₽';
 const msk = (iso, o) => new Intl.DateTimeFormat('ru-RU', Object.assign({timeZone:'Europe/Moscow'}, o)).format(new Date(iso));
-const TITLES = {settings:'Настройки', promos:'Промокоды', orders:'Заказы', top:'Топ ipa'};
-let S = {settings:{}, promos:[], orders:[], stats:{}}, openPromo = null, flt = 'all', tt, topPeriod = 'all', newType = 'percent';
+const TITLES = {settings:'Настройки', promos:'Промокоды', orders:'Заказы', products:'Товары', top:'Топ ipa'};
+const ICONS = 'https://github.com/hlevniy13/ios/releases/download/%D0%98%D0%BA%D0%BE%D0%BD%D0%BA%D0%B8';
+// Список товаров сайта (id должны совпадать с массивом apps в index.html). Новый товар на сайте — добавьте и сюда.
+const CATALOG = [
+  {id:'sber', name:'СберБанк Онлайн', cat:'banking'},
+  {id:'sberkids', name:'Сбер KIDS', cat:'banking'},
+  {id:'tbank', name:'Т-Банк', cat:'banking'},
+  {id:'vtb', name:'ВТБ Онлайн', cat:'banking'},
+  {id:'altai', name:'ВТБ Онлайн НОВЫЙ', cat:'banking'},
+  {id:'psb', name:'ПСБ', cat:'banking'},
+  {id:'ozon', name:'OZON Банк', cat:'banking'},
+  {id:'alfabank', name:'Альфа-Банк', cat:'banking'},
+  {id:'gazprom', name:'Газпромбанк', cat:'banking'},
+  {id:'rosselhoz', name:'Россельхозбанк', cat:'banking'},
+  {id:'rsb', name:'Русский Стандарт Банк', cat:'banking'},
+  {id:'sberinvest', name:'Сбер Инвестиции', cat:'banking'},
+  {id:'tinvesticii', name:'Т-Инвестиции', cat:'banking'},
+  {id:'vtbinvest', name:'ВТБ Инвестиции', cat:'banking'},
+  {id:'alfainvest', name:'Альфа Инвестиции', cat:'banking'},
+  {id:'sberbiznes', name:'Сбер Бизнес', cat:'banking'},
+  {id:'tbiz', name:'Т-Бизнес', cat:'banking'},
+  {id:'rsbiz', name:'РСБ Бизнес', cat:'banking'},
+  {id:'yapay', name:'Яндекс Пэй', cat:'banking'},
+  {id:'youmoney', name:'ЮMoney', cat:'banking'},
+  {id:'sbpay', name:'СБП', cat:'banking'},
+  {id:'renessans', name:'Ренессанс', cat:'banking'},
+  {id:'vk', name:'ВКонтакте', cat:'social'},
+  {id:'vkvid', name:'ВК Видео', cat:'media'},
+  {id:'vkmyz', name:'ВК Музыка', cat:'media'},
+  {id:'ok', name:'Одноклассники', cat:'social'},
+  {id:'vtbmobile', name:'ВТБ Мобайл оператор', cat:'other'},
+  {id:'avito', name:'Авито', cat:'other'},
+  {id:'mailoblako', name:'Облако Mail.Ru', cat:'other'},
+  {id:'mailru', name:'Почта Mail.ru', cat:'social'},
+  {id:'max', name:'MAX', cat:'social'},
+  {id:'yaqin', name:'MAX без цифрового ID', cat:'social'},
+  {id:'rutube', name:'RuTube', cat:'media'},
+  {id:'premier', name:'Кинотеатр PREMIER', cat:'media'},
+  {id:'okko', name:'Кинотеатр OKKO', cat:'media'},
+  {id:'rjd', name:'РЖД', cat:'other'},
+  {id:'happ', name:'Happ +', cat:'other'},
+  {id:'incy', name:'INCY', cat:'other'},
+  {id:'mydyson', name:'My Dyson', cat:'other'},
+  {id:'djifly', name:'DJI Fly', cat:'other'},
+  {id:'djimimo', name:'DJI Mimo', cat:'other'},
+  {id:'chatgpt', name:'ChatGPT', cat:'other'},
+  {id:'claude', name:'Claude by Anthropic', cat:'other'},
+  {id:'azsgazprom', name:'АЗС «Газпромнефть»', cat:'other'}
+];
+let S = {settings:{}, promos:[], orders:[], stats:{}}, hiddenSet = new Set(), prodCat = 'all', prodQ = '', saveChain = Promise.resolve(), openPromo = null, flt = 'all', tt, topPeriod = 'all', newType = 'percent';
 
 function toast(m, bad) {
   const t = $('toast'); t.textContent = m; t.className = 'on' + (bad ? ' err' : '');
@@ -168,8 +234,8 @@ function ask(m, yes) { if (tg && tg.showConfirm) tg.showConfirm(m, v => v && yes
 
 async function load(parts) {
   S = await api('get_all');
-  const R = {settings:renderSettings, promos:renderPromos, orders:renderOrders, top:loadTop};
-  (parts || ['settings','promos','orders','top']).forEach(p => R[p]());
+  const R = {settings:renderSettings, promos:renderPromos, orders:renderOrders, products:renderProducts, top:loadTop};
+  (parts || ['settings','promos','orders','products','top']).forEach(p => R[p]());
 }
 
 function dirty() {
@@ -249,6 +315,37 @@ function renderOrders() {
   }).join('');
 }
 
+const CAT_NAMES = {banking:'Банкинг', social:'Соц.сети', media:'Музыка и видео', other:'Другое'};
+function renderProducts() { hiddenSet = new Set(S.settings.hidden_apps || []); drawProducts(); }
+function drawProducts() {
+  const q = prodQ.trim().toLowerCase();
+  const list = CATALOG.filter(a =>
+    (prodCat === 'all' || (prodCat === 'hidden' ? hiddenSet.has(a.id) : a.cat === prodCat)) &&
+    (!q || a.name.toLowerCase().includes(q) || a.id.includes(q)));
+  const hiddenCount = CATALOG.filter(a => hiddenSet.has(a.id)).length;
+  $('p-meta').textContent = hiddenCount ? 'Скрыто: ' + hiddenCount + ' из ' + CATALOG.length : 'Все ' + CATALOG.length + ' товаров показаны';
+  $('p-showall').hidden = !hiddenSet.size;
+  $('p-list').innerHTML = list.length ? list.map(a => {
+    const off = hiddenSet.has(a.id);
+    return `<div class="tr${off ? ' off' : ''}"><img class="pic" src="${ICONS}/${esc(a.id)}.png" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><div class="nm">${esc(a.name)}<small>${off ? 'Скрыт на сайте' : CAT_NAMES[a.cat]}</small></div><button class="sw${off ? '' : ' on'}" role="switch" aria-checked="${!off}" aria-label="${esc(a.name)}" data-ap="${esc(a.id)}"></button></div>`;
+  }).join('') : '<div class="empty">Ничего не найдено</div>';
+}
+// Сохраняем по очереди, чтобы быстрые переключения не перетирали друг друга
+function persistHidden(okMsg) {
+  const ids = [...hiddenSet];
+  saveChain = saveChain
+    .then(() => api('set_hidden_apps', {ids}))
+    .then(() => toast(okMsg))
+    .catch(e => { toast(e.message, true); return load(['products']).catch(() => {}); });
+}
+function toggleApp(id) {
+  const app = CATALOG.find(a => a.id === id);
+  const wasHidden = hiddenSet.has(id);
+  if (wasHidden) hiddenSet.delete(id); else hiddenSet.add(id);
+  drawProducts();
+  persistHidden((app ? app.name : id) + (wasHidden ? ': показан на сайте' : ': скрыт с сайта'));
+}
+
 function setTab(t) {
   document.querySelectorAll('.nb').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + t));
@@ -268,12 +365,16 @@ function copyText(txt) {
 }
 
 ['f-price','f-pay','f-banner'].forEach(i => $(i).addEventListener('input', dirty));
+$('p-search').addEventListener('input', e => { prodQ = e.target.value; drawProducts(); });
 
 document.addEventListener('click', e => {
   const t = e.target.closest('button,[data-pv]'); if (!t) return;
   if (t.dataset.tab) setTab(t.dataset.tab);
   else if (t.dataset.tp) { topPeriod = t.dataset.tp; document.querySelectorAll('[data-tp]').forEach(c => c.classList.toggle('on', c === t)); loadTop(); }
   else if (t.dataset.f) { flt = t.dataset.f; document.querySelectorAll('#chips .chip').forEach(c => c.classList.toggle('on', c === t)); renderOrders(); }
+  else if (t.dataset.ap) toggleApp(t.dataset.ap);
+  else if (t.dataset.pc) { prodCat = t.dataset.pc; document.querySelectorAll('#p-chips .chip').forEach(c => c.classList.toggle('on', c === t)); drawProducts(); }
+  else if (t.id === 'p-showall') ask('Показать все товары на сайте?', () => { hiddenSet.clear(); drawProducts(); persistHidden('Все товары показаны'); });
   else if (t.id === 'refresh') run(() => load(), 'Обновлено');
   else if (t.id === 'save-settings') run(async () => { await api('save_settings', {price:$('f-price').value, payment_details:$('f-pay').value}); await load(['settings']); }, 'Сохранено');
   else if (t.id === 'save-banner') run(async () => { await api('set_banner', {text:$('f-banner').value}); await load(['settings']); }, 'Баннер обновлён');
